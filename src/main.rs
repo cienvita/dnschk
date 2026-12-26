@@ -1,3 +1,5 @@
+mod update;
+
 use std::collections::{HashMap, HashSet};
 use std::env;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
@@ -95,18 +97,32 @@ async fn main() {
     if check_parents {
         args.retain(|a| a != "-n" && a != "--parent-ns");
     }
+    if args.len() == 2 && (args[1] == "-V" || args[1] == "--version") {
+        println!("dnschk {}", env!("CARGO_PKG_VERSION"));
+        return;
+    }
+    if args.len() == 2 && args[1] == "--update" {
+        if let Err(e) = update::run() {
+            eprintln!("update failed: {e}");
+            process::exit(1);
+        }
+        return;
+    }
     if args.len() < 2 || args.len() > 3 || args[1] == "-h" || args[1] == "--help" {
         eprintln!("dnschk: walk DNS delegation from root to authoritative servers");
         eprintln!("and query each authoritative server directly, bypassing resolver");
         eprintln!("caches. Useful for verifying a record right after changing it.");
         eprintln!();
         eprintln!("usage: dnschk [-v] [-n] <domain> [type]");
+        eprintln!("       dnschk --update | --version");
         eprintln!("  type defaults to A. examples: A, AAAA, NS, MX, TXT, SOA, CAA");
         eprintln!("  ANY is accepted but most servers refuse it (RFC 8482)");
         eprintln!("  -v / --verbose: log each server attempt to stderr");
         eprintln!("  -n / --parent-ns: query every parent-zone server (e.g. all");
         eprintln!("    .com gtld servers) for the NS delegation and check they agree;");
         eprintln!("    useful right after changing nameservers at the registrar");
+        eprintln!("  --update: replace this binary with the latest GitHub release");
+        eprintln!("  -V / --version: print the version");
         process::exit(2);
     }
     let domain = &args[1];

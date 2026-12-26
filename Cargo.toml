@@ -1,6 +1,6 @@
 [package]
 name = "dnschk"
-version = "0.2.1"
+version = "0.3.0"
 edition = "2024"
 description = "Walks the DNS delegation chain to the authoritative servers and queries each, bypassing resolver caches."
 license = "MIT OR Apache-2.0"
@@ -9,4 +9,6 @@ readme = "README.md"
 
 [dependencies]
 hickory-client = "0.25.2"
+sha2 = "0.11"
 tokio = { version = "1.52.1", features = ["rt-multi-thread", "macros", "net", "time"] }
+ureq = "3"

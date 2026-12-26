@@ -9,6 +9,27 @@ the previous referral, so no resolver cache sits between you and the
 authoritative answer. Useful for verifying a record right after
 changing it.
 
+## Install
+
+Linux and macOS, to `~/.local/bin`:
+
+    curl -fsSL https://raw.githubusercontent.com/cienvita/dnschk/main/install.sh | sh
+
+Windows, to `%LOCALAPPDATA%\Programs\dnschk`, which is added to the
+user `PATH`:
+
+    irm https://raw.githubusercontent.com/cienvita/dnschk/main/install.ps1 | iex
+
+Set `DNSCHK_INSTALL_DIR` to install somewhere else. Binaries are also on
+the [releases page](https://github.com/cienvita/dnschk/releases). To
+build from source:
+
+    cargo install --git https://github.com/cienvita/dnschk
+
+To replace the binary with the latest release:
+
+    dnschk --update
+
 ## Usage
 
     dnschk <domain> [type]
