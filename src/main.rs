@@ -96,11 +96,11 @@ async fn main() {
         args.retain(|a| a != "-n" && a != "--parent-ns");
     }
     if args.len() < 2 || args.len() > 3 || args[1] == "-h" || args[1] == "--help" {
-        eprintln!("chkdns: walk DNS delegation from root to authoritative servers");
+        eprintln!("dnschk: walk DNS delegation from root to authoritative servers");
         eprintln!("and query each authoritative server directly, bypassing resolver");
         eprintln!("caches. Useful for verifying a record right after changing it.");
         eprintln!();
-        eprintln!("usage: chkdns [-v] [-n] <domain> [type]");
+        eprintln!("usage: dnschk [-v] [-n] <domain> [type]");
         eprintln!("  type defaults to A. examples: A, AAAA, NS, MX, TXT, SOA, CAA");
         eprintln!("  ANY is accepted but most servers refuse it (RFC 8482)");
         eprintln!("  -v / --verbose: log each server attempt to stderr");

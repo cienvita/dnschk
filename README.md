@@ -1,4 +1,4 @@
-# chkdns
+# dnschk
 
 Resolves a domain by walking the DNS delegation chain from a root
 server to the authoritative servers, then queries each authoritative
@@ -11,7 +11,7 @@ changing it.
 
 ## Usage
 
-    chkdns <domain> [type]
+    dnschk <domain> [type]
 
 `type` defaults to `A`. Other types: `AAAA`, `NS`, `MX`, `TXT`,
 `CNAME`, `SOA`, `PTR`, `SRV`, `CAA`. `ANY` is accepted but most
@@ -19,9 +19,9 @@ servers refuse it (RFC 8482).
 
 Examples:
 
-    chkdns example.com
-    chkdns example.com NS
-    chkdns example.com TXT
+    dnschk example.com
+    dnschk example.com NS
+    dnschk example.com TXT
 
 ## How it works
 
