@@ -102,6 +102,48 @@ Examples:
     dnschk --json example.com | jq '.servers[].answers[].data'
     dnschk --json example.com | jq -e '.problems == []'
 
+## Why it avoids resolvers
+
+Checking a change through a resolver can make the wait longer. Ask a
+resolver such as 1.1.1.1 for a name before the record exists and it
+caches the "no such name" answer (negative caching), usually for the
+zone's `SOA` minimum, which can be minutes to hours. Ask too early for
+a changed record and it caches the old value for that record's TTL.
+The stale answer is then served to everyone who uses that resolver.
+
+`dnschk` only talks to root, TLD and authoritative servers, and none of
+them cache anything on your behalf. Checking early and often leaves no
+trace in any cache.
+
+When `dnschk` passes, the source is correct. Resolvers can still hold
+older answers, and `dnschk` cannot flush them:
+
+- A changed record: resolvers that looked it up before the change keep
+  the old value until its TTL runs out.
+- A new name: fine, unless something else (a monitoring probe, a
+  certificate client, a browser) asked for it before the record
+  existed.
+- A nameserver move: resolvers also cache the old delegation, often
+  for up to two days for `.com`, and keep asking the old servers.
+
+So what is still wrong downstream after a pass is a cache that will
+expire on its own.
+
+### Not for regular lookups
+
+`dnschk` is a verification tool, not a resolver. Caching is what lets
+DNS serve the whole internet: resolvers answer most queries from cache,
+and the root and TLD servers are shared infrastructure sized for that.
+Every `dnschk` run starts again at a root server and makes five or more
+queries where a resolver would make none or one.
+
+Run it around a change: before, to see the current state, and after,
+until it passes. For everyday lookups use `dig`, `host` or the system
+resolver, and do not put `dnschk` in an application's lookup path or a
+monitoring loop that runs all day. `--wait` repeats the whole walk
+every 5 seconds, which is fine for the minutes after a change and not
+meant for hours.
+
 ## How it works
 
 Phase 1 walks the delegation chain. One query per hop: pick a root
@@ -113,6 +155,40 @@ that hop.
 Phase 2 queries each authoritative server (from the apex `NS` set)
 for the requested type, sequentially. If the parent's delegation `NS`
 set differs from the apex `NS` set, the difference is printed.
+
+## Compared to dig
+
+`dnschk` does one job: checking that a DNS change has reached every
+authoritative server. For general DNS debugging, `dig` is the better
+tool.
+
+What `dnschk` adds:
+
+- One command instead of several. With `dig` you run `dig +trace` to
+  find the nameservers, then `dig @ns1 ...`, `dig @ns2 ...` for each
+  one, and compare the answers by eye. `dnschk` walks the chain, asks
+  every authoritative server and says whether they agree.
+- A parent-zone check. `-n` asks every server of the parent zone (all
+  13 `.com` servers, say) for the delegation and compares them.
+  `dig +nssearch` is the nearest built-in, but it fetches the `SOA`
+  from the zone's own nameservers.
+- A verdict for scripts. `--strict`, `--expect` and `--wait` set the
+  exit code and can block until a record is live everywhere. `dig`
+  exits 0 for any reply it gets, `NXDOMAIN` included, so a script has
+  to parse its text.
+- JSON output with a `problems` field.
+- One static binary, also on Windows, where `dig` is not installed by
+  default.
+
+What `dig` does that `dnschk` does not:
+
+- TCP and IPv6. `dnschk` queries over UDP and IPv4 only and does not
+  retry a truncated answer over TCP, so a large `TXT` or `DNSKEY`
+  answer may be incomplete.
+- DNSSEC (`+dnssec`, `+cd`).
+- Queries to any server with any option: a public resolver to see what
+  is cached, EDNS options, reverse lookups with `-x`. `dnschk` only
+  talks to root, TLD and authoritative servers.
 
 ## License
 
