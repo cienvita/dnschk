@@ -1,3 +1,4 @@
+mod json;
 mod update;
 
 use std::collections::{HashMap, HashSet};
@@ -41,6 +42,15 @@ fn verbose() -> bool {
 }
 macro_rules! vlog {
     ($($arg:tt)*) => { if verbose() { eprintln!($($arg)*); } };
+}
+
+static JSON: AtomicBool = AtomicBool::new(false);
+fn json_mode() -> bool {
+    JSON.load(Ordering::Relaxed)
+}
+// text report output; silent in JSON mode, where stdout is one document.
+macro_rules! out {
+    ($($arg:tt)*) => { if !json_mode() { println!($($arg)*); } };
 }
 
 struct Rng(u64);
@@ -93,6 +103,10 @@ async fn main() {
         VERBOSE.store(true, Ordering::Relaxed);
         args.retain(|a| a != "-v" && a != "--verbose");
     }
+    if args.iter().any(|a| a == "--json") {
+        JSON.store(true, Ordering::Relaxed);
+        args.retain(|a| a != "--json");
+    }
     let check_parents = args.iter().any(|a| a == "-n" || a == "--parent-ns");
     if check_parents {
         args.retain(|a| a != "-n" && a != "--parent-ns");
@@ -113,7 +127,7 @@ async fn main() {
         eprintln!("and query each authoritative server directly, bypassing resolver");
         eprintln!("caches. Useful for verifying a record right after changing it.");
         eprintln!();
-        eprintln!("usage: dnschk [-v] [-n] <domain> [type]");
+        eprintln!("usage: dnschk [-v] [-n] [--json] <domain> [type]");
         eprintln!("       dnschk --update | --version");
         eprintln!("  type defaults to A. examples: A, AAAA, NS, MX, TXT, SOA, CAA");
         eprintln!("  ANY is accepted but most servers refuse it (RFC 8482)");
@@ -121,6 +135,7 @@ async fn main() {
         eprintln!("  -n / --parent-ns: query every parent-zone server (e.g. all");
         eprintln!("    .com gtld servers) for the NS delegation and check they agree;");
         eprintln!("    useful right after changing nameservers at the registrar");
+        eprintln!("  --json: print the result as one JSON document on stdout");
         eprintln!("  --update: replace this binary with the latest GitHub release");
         eprintln!("  -V / --version: print the version");
         process::exit(2);
@@ -147,17 +162,20 @@ async fn main() {
 
     let mut rng = Rng::new();
 
-    println!("== phase 1: walk delegation chain (NS {name}) ==");
-    println!();
+    out!("== phase 1: walk delegation chain (NS {name}) ==");
+    out!();
     let chain = match chain_walk(name.clone(), RecordType::NS, &mut rng, 0).await {
         Ok(c) => c,
         Err(e) => {
+            if json_mode() {
+                println!("{}", json::failure(&name, qtype, &e.to_string()));
+            }
             eprintln!("chain failed: {e}");
             process::exit(1);
         }
     };
     print_query_trace(&chain.steps);
-    println!();
+    out!();
     print_steps(&chain.steps, 0);
 
     let parent_ns_set: HashSet<&Name> = chain.parent_ns.iter().collect();
@@ -178,40 +196,46 @@ async fn main() {
     let apex_ns_set: HashSet<&Name> = apex_ns.iter().collect();
 
     if nodata_at_auth {
-        println!(
+        out!(
             "note: queried name is not a zone apex; using parent's delegation NS ({}) as the authoritative set",
             chain.parent_label
         );
-        println!();
+        out!();
     } else if parent_ns_set != apex_ns_set {
-        println!("note: parent delegation NS set differs from apex NS RRset");
-        println!("  parent ({}):", chain.parent_label);
+        out!("note: parent delegation NS set differs from apex NS RRset");
+        out!("  parent ({}):", chain.parent_label);
         let mut parent_sorted: Vec<&Name> = parent_ns_set.iter().copied().collect();
         parent_sorted.sort();
         for n in parent_sorted {
-            println!("    {n}");
+            out!("    {n}");
         }
-        println!("  apex (from {}):", chain.auth_label);
+        out!("  apex (from {}):", chain.auth_label);
         let mut apex_sorted: Vec<&Name> = apex_ns_set.iter().copied().collect();
         apex_sorted.sort();
         for n in apex_sorted {
-            println!("    {n}");
+            out!("    {n}");
         }
-        println!();
+        out!();
     }
 
+    let mut parent_polls: Option<Vec<ParentPoll>> = None;
     if check_parents {
         let parent_zone = name.base_name();
-        println!(
+        out!(
             "== parent-zone check: NS {name} across all {parent_zone} servers =="
         );
-        println!();
-        poll_parents(&name, &chain.parent_servers).await;
+        out!();
+        parent_polls = Some(poll_parents(&name, &chain.parent_servers).await);
     }
 
-    println!("== phase 2: query each authoritative server ({qtype} {name}) ==");
-    println!();
-    poll_auths(&name, qtype, &chain, &apex_ns, &mut rng).await;
+    out!("== phase 2: query each authoritative server ({qtype} {name}) ==");
+    out!();
+    let auth_polls = poll_auths(&name, qtype, &chain, &apex_ns, &mut rng).await;
+
+    if json_mode() {
+        let report = json::report(&name, qtype, &chain, parent_polls.as_deref(), &auth_polls);
+        println!("{report}");
+    }
 }
 
 struct Step {
@@ -247,6 +271,27 @@ struct DnsResp {
     answers: Vec<Record>,
     authority: Vec<Record>,
     additional: Vec<Record>,
+}
+
+/// Outcome of querying one authoritative server in phase 2.
+struct AuthPoll {
+    ns: Name,
+    response: Option<(SocketAddr, DnsResp)>,
+    errors: Vec<String>,
+}
+
+/// Outcome of querying one parent-zone server for the delegation.
+struct ParentPoll {
+    label: String,
+    addr: SocketAddr,
+    result: Result<ParentNs, String>,
+}
+
+struct ParentNs {
+    rcode: ResponseCode,
+    aa: bool,
+    // sorted and deduplicated
+    ns: Vec<String>,
 }
 
 async fn query(
@@ -543,10 +588,11 @@ async fn poll_auths(
     chain: &ChainResult,
     apex_ns: &[Name],
     rng: &mut Rng,
-) {
+) -> Vec<AuthPoll> {
+    let mut polls: Vec<AuthPoll> = Vec::new();
     if apex_ns.is_empty() {
-        println!("(no apex NS records returned; nothing to poll)");
-        return;
+        out!("(no apex NS records returned; nothing to poll)");
+        return polls;
     }
 
     let mut ip_map: HashMap<Name, Vec<IpAddr>> = HashMap::new();
@@ -582,23 +628,33 @@ async fn poll_auths(
                     })
                     .collect(),
                 Err(e) => {
-                    println!("[{ns_name}] could not resolve NS address: {e}");
-                    println!();
+                    out!("[{ns_name}] could not resolve NS address: {e}");
+                    out!();
+                    polls.push(AuthPoll {
+                        ns: ns_name.clone(),
+                        response: None,
+                        errors: vec![format!("could not resolve NS address: {e}")],
+                    });
                     continue;
                 }
             },
         };
 
         if ips.is_empty() {
-            println!("[{ns_name}] no IPs available");
-            println!();
+            out!("[{ns_name}] no IPs available");
+            out!();
+            polls.push(AuthPoll {
+                ns: ns_name.clone(),
+                response: None,
+                errors: vec!["no IPs available".into()],
+            });
             continue;
         }
 
         let mut shuffled = ips.clone();
         rng.shuffle(&mut shuffled);
 
-        let mut answered = false;
+        let mut response: Option<(SocketAddr, DnsResp)> = None;
         let mut errors: Vec<String> = Vec::new();
         for ip in &shuffled {
             let addr = SocketAddr::new(*ip, 53);
@@ -610,7 +666,7 @@ async fn poll_auths(
                         resp.rcode, resp.aa, resp.answers.len(),
                     );
                     print_auth_response(ns_name, addr, qtype, &resp);
-                    answered = true;
+                    response = Some((addr, resp));
                     break;
                 }
                 Ok(Err(e)) => {
@@ -623,21 +679,27 @@ async fn poll_auths(
                 }
             }
         }
-        if !answered {
-            println!("[{ns_name}] all addresses failed:");
+        if response.is_none() {
+            out!("[{ns_name}] all addresses failed:");
             for e in &errors {
-                println!("  {e}");
+                out!("  {e}");
             }
         }
-        println!();
+        out!();
+        polls.push(AuthPoll {
+            ns: ns_name.clone(),
+            response,
+            errors,
+        });
     }
+    polls
 }
 
-async fn poll_parents(name: &Name, parent_servers: &[(String, SocketAddr)]) {
+async fn poll_parents(name: &Name, parent_servers: &[(String, SocketAddr)]) -> Vec<ParentPoll> {
     if parent_servers.is_empty() {
-        println!("(no parent-zone servers captured; nothing to check)");
-        println!();
-        return;
+        out!("(no parent-zone servers captured; nothing to check)");
+        out!();
+        return Vec::new();
     }
 
     // one entry per address; keep the first label seen for each.
@@ -650,11 +712,10 @@ async fn poll_parents(name: &Name, parent_servers: &[(String, SocketAddr)]) {
     }
     servers.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
 
-    // (label, Some(sorted NS names) | None on failure)
-    let mut results: Vec<(String, Option<Vec<String>>)> = Vec::new();
-    for (label, addr) in &servers {
+    let mut polls: Vec<ParentPoll> = Vec::new();
+    for (label, addr) in servers {
         vlog!("> parent {label} ({addr}) NS {name}");
-        match timeout(QUERY_TIMEOUT, query(*addr, name.clone(), RecordType::NS)).await {
+        match timeout(QUERY_TIMEOUT, query(addr, name.clone(), RecordType::NS)).await {
             Ok(Ok(resp)) => {
                 // a parent server delegates rather than answering, so the NS
                 // RRset lives in the authority section; include answers too in
@@ -667,70 +728,81 @@ async fn poll_parents(name: &Name, parent_servers: &[(String, SocketAddr)]) {
                 ns.sort();
                 ns.dedup();
                 let aa = if resp.aa { " AA" } else { "" };
-                println!(
+                out!(
                     "[{label} {addr}] rcode={:?}{aa} {} NS record(s)",
                     resp.rcode,
                     ns.len()
                 );
                 if ns.is_empty() {
-                    println!("  (no NS records)");
+                    out!("  (no NS records)");
                 } else {
                     for n in &ns {
-                        println!("  {n}");
+                        out!("  {n}");
                     }
                 }
-                results.push((label.clone(), Some(ns)));
+                polls.push(ParentPoll {
+                    label,
+                    addr,
+                    result: Ok(ParentNs { rcode: resp.rcode, aa: resp.aa, ns }),
+                });
             }
             Ok(Err(e)) => {
-                println!("[{label} {addr}] error: {e}");
-                results.push((label.clone(), None));
+                out!("[{label} {addr}] error: {e}");
+                polls.push(ParentPoll { label, addr, result: Err(format!("error: {e}")) });
             }
             Err(_) => {
-                println!("[{label} {addr}] timeout");
-                results.push((label.clone(), None));
+                out!("[{label} {addr}] timeout");
+                polls.push(ParentPoll { label, addr, result: Err("timeout".into()) });
             }
         }
-        println!();
+        out!();
     }
 
-    let answered = results.iter().filter(|(_, v)| v.is_some()).count();
-    let failed = results.len() - answered;
-    let distinct: HashSet<&Vec<String>> =
-        results.iter().filter_map(|(_, v)| v.as_ref()).collect();
+    let answered = polls.iter().filter(|p| p.result.is_ok()).count();
+    let failed = polls.len() - answered;
+    let distinct = distinct_ns_sets(&polls);
 
     match distinct.len() {
-        0 => println!("no parent-zone server returned an NS set"),
-        1 => println!(
+        0 => out!("no parent-zone server returned an NS set"),
+        1 => out!(
             "all {answered} responding parent-zone server(s) agree on the NS set ({} record(s))",
             distinct.iter().next().map(|s| s.len()).unwrap_or(0)
         ),
         n => {
-            println!("parent-zone servers DISAGREE on the NS set ({n} distinct answers):");
-            for (label, v) in &results {
-                if let Some(ns) = v {
-                    println!("  {label}: {}", ns.join(", "));
+            out!("parent-zone servers DISAGREE on the NS set ({n} distinct answers):");
+            for p in &polls {
+                if let Ok(r) = &p.result {
+                    out!("  {}: {}", p.label, r.ns.join(", "));
                 }
             }
         }
     }
     if failed > 0 {
-        println!("({failed} parent-zone server(s) did not respond)");
+        out!("({failed} parent-zone server(s) did not respond)");
     }
-    println!();
+    out!();
+    polls
+}
+
+fn distinct_ns_sets(polls: &[ParentPoll]) -> HashSet<&Vec<String>> {
+    polls
+        .iter()
+        .filter_map(|p| p.result.as_ref().ok().map(|r| &r.ns))
+        .collect()
 }
 
 fn print_auth_response(ns_name: &Name, addr: SocketAddr, qtype: RecordType, resp: &DnsResp) {
     let aa = if resp.aa { " AA" } else { "" };
-    println!("[{ns_name} {addr}] {qtype} rcode={:?}{aa}", resp.rcode);
+    out!("[{ns_name} {addr}] {qtype} rcode={:?}{aa}", resp.rcode);
     if !resp.answers.is_empty() {
         for r in &resp.answers {
-            println!("  {r}");
+            out!("  {r}");
         }
     } else {
-        println!("  (no answer)");
+        out!("  (no answer)");
         for r in &resp.authority {
             if matches!(r.data(), RData::SOA(_)) {
-                println!("  SOA: {r}");
+                out!("  SOA: {r}");
             }
         }
     }
@@ -747,16 +819,16 @@ fn classify_step(s: &Step) -> &'static str {
 }
 
 fn print_query_trace(steps: &[Step]) {
-    println!("queries made ({}):", steps.len());
+    out!("queries made ({}):", steps.len());
     for (i, s) in steps.iter().enumerate() {
         let aa = if s.aa { " AA" } else { "" };
         let kind = classify_step(s);
-        println!(
+        out!(
             "  {i}. {} ({}) -> {} rcode={:?}{aa}",
             s.server_label, s.server_addr, kind, s.rcode
         );
         for (label, addr, why) in &s.skipped {
-            println!("       fallback past {label} ({addr}): {why}");
+            out!("       fallback past {label} ({addr}): {why}");
         }
     }
 }
@@ -765,39 +837,39 @@ fn print_steps(steps: &[Step], indent: usize) {
     let pad = " ".repeat(indent);
     for (i, s) in steps.iter().enumerate() {
         let aa = if s.aa { " AA" } else { "" };
-        println!(
+        out!(
             "{pad}[{i}] queried {} ({}) for {} {}  rcode={:?}{aa}",
             s.server_label, s.server_addr, s.qname, s.qtype, s.rcode
         );
         for (label, addr, why) in &s.skipped {
-            println!("{pad}    (failed over from {label} {addr}: {why})");
+            out!("{pad}    (failed over from {label} {addr}: {why})");
         }
         if !s.answers.is_empty() {
-            println!("{pad}  ANSWER (records returned by this server):");
+            out!("{pad}  ANSWER (records returned by this server):");
             for r in &s.answers {
-                println!("{pad}    {r}");
+                out!("{pad}    {r}");
             }
         }
         if !s.authority.is_empty() {
-            println!(
+            out!(
                 "{pad}  AUTHORITY (referral list returned by this server, not queried):"
             );
             for r in &s.authority {
-                println!("{pad}    {r}");
+                out!("{pad}    {r}");
             }
         }
         if !s.additional.is_empty() {
-            println!(
+            out!(
                 "{pad}  ADDITIONAL (glue records returned by this server, not queried):"
             );
             for r in &s.additional {
-                println!("{pad}    {r}");
+                out!("{pad}    {r}");
             }
         }
         for (ns, sub_steps) in &s.sub {
-            println!("{pad}  -- no glue for {ns}, resolving from root --");
+            out!("{pad}  -- no glue for {ns}, resolving from root --");
             print_steps(sub_steps, indent + 4);
         }
-        println!();
+        out!();
     }
 }

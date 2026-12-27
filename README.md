@@ -29,7 +29,7 @@ To replace the binary with the latest release:
 
 ## Usage
 
-    dnschk [-v] [-n] <domain> [type]
+    dnschk [-v] [-n] [--json] <domain> [type]
 
 `type` defaults to `A`. Other types: `AAAA`, `NS`, `MX`, `TXT`,
 `CNAME`, `SOA`, `PTR`, `SRV`, `CAA`. `ANY` is accepted but most
@@ -40,11 +40,19 @@ for the `NS` delegation and checks that they agree. Useful right after
 changing nameservers at the registrar. `-v` logs each server attempt to
 stderr.
 
+`--json` prints one JSON document to stdout instead of the text report.
+`chain` holds the phase 1 queries without the referral and glue records,
+`delegation` the parent and apex `NS` sets, `parent_check` the `-n`
+results (`null` without `-n`), and `servers` the phase 2 responses. If
+the chain walk fails, the document has an `error` field instead and the
+exit code is 1.
+
 Examples:
 
     dnschk example.com
     dnschk example.com NS
     dnschk example.com TXT
+    dnschk --json example.com | jq '.servers[].answers[].data'
 
 ## How it works
 
