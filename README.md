@@ -214,11 +214,73 @@ What `dig` does that `dnschk` does not:
   is cached, EDNS options, reverse lookups with `-x`. `dnschk` only
   talks to root, TLD and authoritative servers.
 
+## Contributing
+
+Issues and pull requests are welcome, and so is code written with an
+AI coding agent: this project was built that way (see
+[Built with AI](#built-with-ai)).
+
+The [open issues](https://github.com/cienvita/dnschk/issues) list what
+is planned. Before you start on one, comment on it and ask to be
+assigned, so that two people do not do the same work. For a new
+feature that has no issue yet, either open an issue or start a pull
+request.
+
+Choosing a model:
+
+- Use the most capable model you have for changes to the walk, the
+  sockets or the public API of `dnschk-core` (this project used Claude
+  Opus and Claude Fable). DNS has many corner cases, and a wrong
+  verdict from `--strict` is worse than no verdict.
+- A smaller, faster model is fine for documentation, tests and help
+  text.
+- Have the agent read the code it changes and the relevant RFC or
+  library source before it writes. Do not accept a claim about how
+  DNS or a dependency behaves that it has not checked.
+
+Verifying a change, whoever wrote it:
+
+- `cargo test --workspace` must pass. Unit tests must not use the
+  network.
+- Run the command against real domains: an apex (`example.com`), a
+  name that is not an apex (`www.github.com`), one that does not exist,
+  and `-n`. Check the exit code as well as the output.
+- If the output changed, check all three forms (`dnschk`, `-v`,
+  `--json | jq .`) and update `--help` and this README, which describe
+  the JSON fields by hand.
+- If `dnschk-core` or its dependencies changed, build a new, empty
+  project that depends on it. The repository's lock file can hide a
+  failure that users with fresh dependencies will hit.
+- Pipe the output into a reader that exits early
+  (`dnschk -v example.com | head -1`); it must not panic.
+- Keep tests and experiments polite to the root and TLD servers: a few
+  runs, not a loop.
+
+In the pull request, say what you ran and what you could not check,
+for example a platform you do not have. Sockets behave differently on
+Windows and macOS, and the release workflow is the only place every
+platform is built and tested. You are responsible for the change you
+submit, however it was written.
+
 ## License
 
 Dual-licensed under either of MIT or Apache-2.0, at your option.
 
-## Built with Claude
+## Built with AI
 
-Written with [Claude Code](https://claude.com/claude-code), using the
-Claude Opus and Claude Fable models.
+`dnschk` is written with [Claude Code](https://claude.com/claude-code),
+using the Claude Opus and Claude Fable models: the code, the tests and
+this documentation. A human maintainer decides what gets built and
+makes the design decisions.
+
+What backs it:
+
+- Unit tests for the verdict logic, the reports, the argument parsing
+  and the sockets. None of them use the network.
+- Every release is built and tested by the release workflow on Linux
+  (x86_64 and ARM64), macOS (x86_64 and ARM64) and Windows (x86_64).
+- Changes are run against real domains before a release.
+
+What it has not had: an independent code review or a security audit.
+It is a young project. For a result that matters, confirm it with a
+second tool such as `dig`.

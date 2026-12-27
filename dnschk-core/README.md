@@ -51,6 +51,15 @@ All names, record types and record data are plain strings.
 - UDP and IPv4 only. A truncated answer is not retried over TCP.
 - The API is at 0.1 and will change.
 
+## Built with AI
+
+This crate is written with [Claude Code](https://claude.com/claude-code),
+using the Claude Opus and Claude Fable models, under the direction of a
+human maintainer. It has unit tests and is built and tested on Linux,
+macOS and Windows for every `dnschk` release. It has not had an
+independent code review or a security audit. More in the
+[project README](https://github.com/cienvita/dnschk#built-with-ai).
+
 ## License
 
 Dual-licensed under either of MIT or Apache-2.0, at your option.
