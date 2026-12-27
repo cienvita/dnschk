@@ -2,20 +2,22 @@ mod brief;
 mod json;
 mod net;
 mod update;
+mod verdict;
 
 use std::collections::{HashMap, HashSet};
-use std::env;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::process;
 use std::str::FromStr;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use clap::Parser;
 
 use hickory_client::client::{Client, ClientHandle};
 use hickory_client::proto::op::ResponseCode;
 use hickory_client::proto::rr::{DNSClass, Name, RData, Record, RecordType};
 use hickory_client::proto::udp::UdpClientStream;
-use tokio::time::timeout;
+use tokio::time::{sleep, timeout};
 
 const ROOT_SERVERS: &[(&str, [u8; 4])] = &[
     ("a", [198, 41, 0, 4]),
@@ -36,13 +38,28 @@ const ROOT_SERVERS: &[(&str, [u8; 4])] = &[
 const QUERY_TIMEOUT: Duration = Duration::from_secs(3);
 const MAX_HOPS: usize = 16;
 const MAX_DEPTH: u32 = 8;
+const WAIT_INTERVAL: Duration = Duration::from_secs(5);
+const EXIT_INCONSISTENT: i32 = 3;
+
+// stdout and stderr writes that ignore errors. println! panics when the
+// reader has gone away (`dnschk ... | head -1`); the checks should run to
+// the end regardless, so that the exit code still reports their result.
+macro_rules! say {
+    ($($arg:tt)*) => {{ use std::io::Write; let _ = writeln!(std::io::stdout(), $($arg)*); }};
+}
+macro_rules! sayn {
+    ($($arg:tt)*) => {{ use std::io::Write; let _ = write!(std::io::stdout(), $($arg)*); }};
+}
+macro_rules! note {
+    ($($arg:tt)*) => {{ use std::io::Write; let _ = writeln!(std::io::stderr(), $($arg)*); }};
+}
 
 static VERBOSE: AtomicBool = AtomicBool::new(false);
 fn verbose() -> bool {
     VERBOSE.load(Ordering::Relaxed)
 }
 macro_rules! vlog {
-    ($($arg:tt)*) => { if verbose() { eprintln!($($arg)*); } };
+    ($($arg:tt)*) => { if verbose() { note!($($arg)*); } };
 }
 
 static JSON: AtomicBool = AtomicBool::new(false);
@@ -52,7 +69,7 @@ fn json_mode() -> bool {
 // the detailed text report, printed with -v; silent in JSON mode, where
 // stdout is one document. Without -v the report comes from brief.rs.
 macro_rules! out {
-    ($($arg:tt)*) => { if verbose() && !json_mode() { println!($($arg)*); } };
+    ($($arg:tt)*) => { if verbose() && !json_mode() { say!($($arg)*); } };
 }
 
 struct Rng(u64);
@@ -80,103 +97,182 @@ impl Rng {
     }
 }
 
-fn parse_record_type(s: &str) -> Option<RecordType> {
+fn parse_record_type(s: &str) -> Result<RecordType, String> {
     let up = s.to_ascii_uppercase();
-    match up.as_str() {
-        "A" => Some(RecordType::A),
-        "AAAA" => Some(RecordType::AAAA),
-        "NS" => Some(RecordType::NS),
-        "MX" => Some(RecordType::MX),
-        "TXT" => Some(RecordType::TXT),
-        "CNAME" => Some(RecordType::CNAME),
-        "SOA" => Some(RecordType::SOA),
-        "PTR" => Some(RecordType::PTR),
-        "SRV" => Some(RecordType::SRV),
-        "CAA" => Some(RecordType::CAA),
-        "ANY" => Some(RecordType::ANY),
-        _ => RecordType::from_str(&up).ok(),
-    }
+    RecordType::from_str(&up).map_err(|_| format!("unknown record type '{s}'"))
+}
+
+fn parse_name(s: &str) -> Result<Name, String> {
+    Name::from_str(s).map_err(|e| e.to_string())
+}
+
+/// Walk DNS delegation from a root server to the authoritative servers and
+/// query each authoritative server directly, bypassing resolver caches.
+/// Useful for verifying a record right after changing it.
+#[derive(Parser, Debug)]
+#[command(
+    name = "dnschk",
+    version,
+    arg_required_else_help = true,
+    max_term_width = 80,
+    after_help = "Exit codes: 0 success, 1 the chain walk failed, 2 bad usage, \
+                  3 a --strict check failed."
+)]
+struct Cli {
+    /// Domain name to check
+    #[arg(value_parser = parse_name, required_unless_present = "update")]
+    domain: Option<Name>,
+
+    /// Record type: A, AAAA, NS, MX, TXT, CNAME, SOA, PTR, SRV, CAA, ...
+    /// (ANY is accepted, but most servers refuse it, RFC 8482)
+    #[arg(value_name = "TYPE", default_value = "A", value_parser = parse_record_type)]
+    qtype: RecordType,
+
+    /// Print every response in full (referrals, glue, TTLs, addresses) and
+    /// log each server attempt to stderr
+    #[arg(short, long)]
+    verbose: bool,
+
+    /// Also query every parent-zone server (e.g. all .com servers) for the
+    /// NS delegation and check that they agree; useful right after changing
+    /// nameservers at the registrar
+    #[arg(short = 'n', long)]
+    parent_ns: bool,
+
+    /// Print the result as one JSON document on stdout
+    #[arg(long)]
+    json: bool,
+
+    /// Exit 3 unless every authoritative server answers and all return the
+    /// same records (and the NS sets agree)
+    #[arg(long)]
+    strict: bool,
+
+    /// Also require every server to return VALUE, e.g. --expect 192.0.2.7;
+    /// implies --strict
+    #[arg(long, value_name = "VALUE", allow_hyphen_values = true)]
+    expect: Option<String>,
+
+    /// Retry every 5 s until the --strict checks pass, for up to SECS
+    /// seconds (300 if no value is given); implies --strict
+    #[arg(
+        long,
+        value_name = "SECS",
+        num_args = 0..=1,
+        require_equals = true,
+        default_missing_value = "300"
+    )]
+    wait: Option<u64>,
+
+    /// Replace this binary with the latest GitHub release
+    #[arg(long, exclusive = true)]
+    update: bool,
 }
 
 #[tokio::main]
 async fn main() {
-    let mut args: Vec<String> = env::args().collect();
-    if args.iter().any(|a| a == "-v" || a == "--verbose") {
-        VERBOSE.store(true, Ordering::Relaxed);
-        args.retain(|a| a != "-v" && a != "--verbose");
-    }
-    if args.iter().any(|a| a == "--json") {
-        JSON.store(true, Ordering::Relaxed);
-        args.retain(|a| a != "--json");
-    }
-    let check_parents = args.iter().any(|a| a == "-n" || a == "--parent-ns");
-    if check_parents {
-        args.retain(|a| a != "-n" && a != "--parent-ns");
-    }
-    if args.len() == 2 && (args[1] == "-V" || args[1] == "--version") {
-        println!("dnschk {}", env!("CARGO_PKG_VERSION"));
-        return;
-    }
-    if args.len() == 2 && args[1] == "--update" {
+    let cli = Cli::parse();
+    if cli.update {
         if let Err(e) = update::run() {
-            eprintln!("update failed: {e}");
+            note!("update failed: {e}");
             process::exit(1);
         }
         return;
     }
-    if args.len() < 2 || args.len() > 3 || args[1] == "-h" || args[1] == "--help" {
-        eprintln!("dnschk: walk DNS delegation from root to authoritative servers");
-        eprintln!("and query each authoritative server directly, bypassing resolver");
-        eprintln!("caches. Useful for verifying a record right after changing it.");
-        eprintln!();
-        eprintln!("usage: dnschk [-v] [-n] [--json] <domain> [type]");
-        eprintln!("       dnschk --update | --version");
-        eprintln!("  type defaults to A. examples: A, AAAA, NS, MX, TXT, SOA, CAA");
-        eprintln!("  ANY is accepted but most servers refuse it (RFC 8482)");
-        eprintln!("  -v / --verbose: print every response in full (referrals, glue,");
-        eprintln!("    TTLs, addresses) and log each server attempt to stderr");
-        eprintln!("  -n / --parent-ns: query every parent-zone server (e.g. all");
-        eprintln!("    .com gtld servers) for the NS delegation and check they agree;");
-        eprintln!("    useful right after changing nameservers at the registrar");
-        eprintln!("  --json: print the result as one JSON document on stdout");
-        eprintln!("  --update: replace this binary with the latest GitHub release");
-        eprintln!("  -V / --version: print the version");
-        process::exit(2);
-    }
-    let domain = &args[1];
-    let qtype = if args.len() == 3 {
-        match parse_record_type(&args[2]) {
-            Some(t) => t,
-            None => {
-                eprintln!("unknown record type '{}'", args[2]);
-                process::exit(2);
-            }
-        }
-    } else {
-        RecordType::A
-    };
-    let name = match Name::from_str(domain) {
-        Ok(n) => n,
-        Err(e) => {
-            eprintln!("invalid domain '{domain}': {e}");
-            process::exit(2);
-        }
-    };
+    VERBOSE.store(cli.verbose, Ordering::Relaxed);
+    JSON.store(cli.json, Ordering::Relaxed);
+    let name = cli.domain.expect("clap requires a domain unless --update is given");
+    let qtype = cli.qtype;
+    let check_parents = cli.parent_ns;
+    let expect = cli.expect;
+    let wait = cli.wait.map(Duration::from_secs);
+    let strict = cli.strict || expect.is_some() || wait.is_some();
 
     let mut rng = Rng::new();
+    let started = Instant::now();
+    let deadline = wait.map(|w| started + w);
 
+    loop {
+        let result = check(&name, qtype, check_parents, &mut rng).await;
+        let problems = match &result {
+            Ok(r) => verdict::problems(
+                qtype,
+                &r.chain,
+                r.parent_polls.as_deref(),
+                &r.auth_polls,
+                expect.as_deref(),
+            ),
+            Err(e) => vec![format!("chain failed: {}", e.lines().next().unwrap_or(""))],
+        };
+
+        if let (false, Some(deadline)) = (problems.is_empty(), deadline) {
+            let now = Instant::now();
+            if now < deadline {
+                note!(
+                    "waiting ({}s): {}",
+                    started.elapsed().as_secs(),
+                    problems.join("; ")
+                );
+                sleep(WAIT_INTERVAL.min(deadline - now)).await;
+                continue;
+            }
+        }
+
+        let r = match result {
+            Ok(r) => r,
+            Err(e) => {
+                if json_mode() {
+                    let mut report = json::failure(&name, qtype, &e);
+                    report["problems"] = serde_json::json!(problems);
+                    say!("{report}");
+                }
+                note!("chain failed: {e}");
+                process::exit(1);
+            }
+        };
+        if json_mode() {
+            let mut report =
+                json::report(&name, qtype, &r.chain, r.parent_polls.as_deref(), &r.auth_polls);
+            report["problems"] = serde_json::json!(problems);
+            say!("{report}");
+        } else if !verbose() {
+            sayn!(
+                "{}",
+                brief::report(&name, qtype, &r.chain, r.parent_polls.as_deref(), &r.auth_polls)
+            );
+        }
+        if strict && !problems.is_empty() {
+            for p in &problems {
+                note!("strict: {p}");
+            }
+            if wait.is_some() {
+                note!("gave up after {}s", started.elapsed().as_secs());
+            }
+            process::exit(EXIT_INCONSISTENT);
+        }
+        return;
+    }
+}
+
+/// The result of one full check: the chain walk and both sets of polls.
+struct Report {
+    chain: ChainResult,
+    parent_polls: Option<Vec<ParentPoll>>,
+    auth_polls: Vec<AuthPoll>,
+}
+
+/// Walks the chain and polls the servers once. `Err` is a failed chain walk.
+async fn check(
+    name: &Name,
+    qtype: RecordType,
+    check_parents: bool,
+    rng: &mut Rng,
+) -> Result<Report, String> {
     out!("== phase 1: walk delegation chain (NS {name}) ==");
     out!();
-    let chain = match chain_walk(name.clone(), RecordType::NS, &mut rng, 0).await {
-        Ok(c) => c,
-        Err(e) => {
-            if json_mode() {
-                println!("{}", json::failure(&name, qtype, &e.to_string()));
-            }
-            eprintln!("chain failed: {e}");
-            process::exit(1);
-        }
-    };
+    let chain = chain_walk(name.clone(), RecordType::NS, rng, 0)
+        .await
+        .map_err(|e| e.to_string())?;
     print_query_trace(&chain.steps);
     out!();
     print_steps(&chain.steps, 0);
@@ -228,22 +324,14 @@ async fn main() {
             "== parent-zone check: NS {name} across all {parent_zone} servers =="
         );
         out!();
-        parent_polls = Some(poll_parents(&name, &chain.parent_servers).await);
+        parent_polls = Some(poll_parents(name, &chain.parent_servers).await);
     }
 
     out!("== phase 2: query each authoritative server ({qtype} {name}) ==");
     out!();
-    let auth_polls = poll_auths(&name, qtype, &chain, &apex_ns, &mut rng).await;
+    let auth_polls = poll_auths(name, qtype, &chain, &apex_ns, rng).await;
 
-    if json_mode() {
-        let report = json::report(&name, qtype, &chain, parent_polls.as_deref(), &auth_polls);
-        println!("{report}");
-    } else if !verbose() {
-        print!(
-            "{}",
-            brief::report(&name, qtype, &chain, parent_polls.as_deref(), &auth_polls)
-        );
-    }
+    Ok(Report { chain, parent_polls, auth_polls })
 }
 
 struct Step {
@@ -883,5 +971,60 @@ fn print_steps(steps: &[Step], indent: usize) {
             print_steps(sub_steps, indent + 4);
         }
         out!();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap::CommandFactory;
+
+    fn parse(args: &[&str]) -> Result<Cli, clap::Error> {
+        Cli::try_parse_from(std::iter::once("dnschk").chain(args.iter().copied()))
+    }
+
+    #[test]
+    fn cli_definition_is_valid() {
+        Cli::command().debug_assert();
+    }
+
+    #[test]
+    fn positionals_and_flags_in_any_order() {
+        let c = parse(&["example.com"]).unwrap();
+        assert_eq!(c.domain.unwrap().to_string(), "example.com");
+        assert_eq!(c.qtype, RecordType::A);
+        assert!(!c.verbose && !c.parent_ns && !c.json && !c.strict);
+
+        let c = parse(&["-vn", "example.com", "mx", "--json"]).unwrap();
+        assert_eq!(c.qtype, RecordType::MX);
+        assert!(c.verbose && c.parent_ns && c.json);
+    }
+
+    #[test]
+    fn wait_takes_an_optional_value_with_equals() {
+        assert_eq!(parse(&["example.com"]).unwrap().wait, None);
+        // a bare --wait must not swallow the domain.
+        let c = parse(&["--wait", "example.com"]).unwrap();
+        assert_eq!((c.wait, c.domain.is_some()), (Some(300), true));
+        assert_eq!(parse(&["--wait=60", "example.com"]).unwrap().wait, Some(60));
+        assert!(parse(&["--wait=soon", "example.com"]).is_err());
+    }
+
+    #[test]
+    fn expect_takes_either_form() {
+        let spaced = parse(&["--expect", "192.0.2.7", "example.com"]).unwrap();
+        let joined = parse(&["example.com", "--expect=192.0.2.7"]).unwrap();
+        assert_eq!(spaced.expect.as_deref(), Some("192.0.2.7"));
+        assert_eq!(joined.expect.as_deref(), Some("192.0.2.7"));
+    }
+
+    #[test]
+    fn rejects_bad_input() {
+        assert!(parse(&["--foo", "example.com"]).is_err());
+        assert!(parse(&["example.com", "NOPE"]).is_err());
+        assert!(parse(&["example.com", "A", "extra"]).is_err());
+        assert!(parse(&[]).is_err());
+        assert!(parse(&["--update"]).unwrap().update);
+        assert!(parse(&["--update", "example.com"]).is_err());
     }
 }

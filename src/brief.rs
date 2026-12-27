@@ -41,7 +41,7 @@ fn trim(s: &str) -> &str {
     s.strip_suffix('.').unwrap_or(s)
 }
 
-fn host(n: &Name) -> String {
+pub(crate) fn host(n: &Name) -> String {
     trim(&n.to_string()).to_string()
 }
 
@@ -56,15 +56,19 @@ fn sorted(names: &[Name]) -> Vec<String> {
     v
 }
 
-fn delegation_note(chain: &ChainResult) -> Option<String> {
+/// The parent's and the apex's NS sets, if the two differ. `None` for a name
+/// that is not a zone apex, where there is no apex set to compare.
+pub(crate) fn delegation_difference(chain: &ChainResult) -> Option<(Vec<String>, Vec<String>)> {
     if chain.apex_answer.is_empty() {
         return None;
     }
     let parent = sorted(&chain.parent_ns);
     let apex = sorted(&extract_ns_names(&chain.apex_answer));
-    if parent == apex {
-        return None;
-    }
+    (parent != apex).then_some((parent, apex))
+}
+
+fn delegation_note(chain: &ChainResult) -> Option<String> {
+    let (parent, apex) = delegation_difference(chain)?;
     Some(format!(
         "note: parent and apex NS sets differ (parent: {}; apex: {})",
         hosts(&parent),
@@ -154,14 +158,14 @@ fn summary(polls: &[AuthPoll]) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::{DnsResp, ParentNs, Step};
     use hickory_client::proto::rr::rdata::{A, NS};
     use hickory_client::proto::rr::{RData, Record};
     use std::str::FromStr;
 
-    fn name(s: &str) -> Name {
+    pub(crate) fn name(s: &str) -> Name {
         Name::from_str(s).unwrap()
     }
 
@@ -181,7 +185,7 @@ mod tests {
         }
     }
 
-    fn chain(parent: &[&str], apex: &[&str]) -> ChainResult {
+    pub(crate) fn chain(parent: &[&str], apex: &[&str]) -> ChainResult {
         ChainResult {
             steps: vec![step("a.root-servers.net"), step("ns1.test.")],
             parent_ns: parent.iter().map(|s| name(s)).collect(),
@@ -196,7 +200,7 @@ mod tests {
         }
     }
 
-    fn answered(ns: &str, last_octet: u8) -> AuthPoll {
+    pub(crate) fn answered(ns: &str, last_octet: u8) -> AuthPoll {
         let a = Record::from_rdata(name("example.com."), 60, RData::A(A::new(192, 0, 2, last_octet)));
         AuthPoll {
             ns: name(ns),
@@ -214,7 +218,7 @@ mod tests {
         }
     }
 
-    fn parent(label: &str, ns: Result<&[&str], &str>) -> ParentPoll {
+    pub(crate) fn parent(label: &str, ns: Result<&[&str], &str>) -> ParentPoll {
         ParentPoll {
             label: label.into(),
             addr: "192.0.2.1:53".parse().unwrap(),

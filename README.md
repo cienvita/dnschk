@@ -29,7 +29,9 @@ To replace the binary with the latest release:
 
 ## Usage
 
-    dnschk [-v] [-n] [--json] <domain> [type]
+    dnschk [-v] [-n] [--json] [--strict] [--expect VALUE] [--wait[=SECS]] <domain> [type]
+
+Options can go before or after the domain; `dnschk --help` lists them.
 
 `type` defaults to `A`. Other types: `AAAA`, `NS`, `MX`, `TXT`,
 `CNAME`, `SOA`, `PTR`, `SRV`, `CAA`. `ANY` is accepted but most
@@ -60,12 +62,37 @@ they agree.
 records, TTLs, server addresses, response codes) and logs each server
 attempt to stderr.
 
+`--strict` makes the result usable in a script: the exit code is 3
+unless every authoritative server answers and all of them return the
+same records. It also fails if the parent's `NS` set differs from the
+apex `NS` set or, with `-n`, if the parent-zone servers disagree. Each
+failed check is named on stderr.
+
+`--expect=VALUE` also requires every server to return `VALUE` (the
+record data as the report prints it, e.g. `--expect 192.0.2.7` or
+`--expect '10 mail.example.com'`). Servers that all still serve the old
+value agree with each other, so use this to check for a new one.
+
+`--wait` repeats the whole check every 5 seconds until the `--strict`
+checks pass, for up to 300 seconds; `--wait=SECS` sets the limit (the
+`=` is required). It
+prints the reason for each retry on stderr and the report of the last
+attempt on stdout. `--expect` and `--wait` both imply `--strict`.
+
+    dnschk --wait=600 --expect 192.0.2.7 example.com && ./deploy.sh
+
+Exit codes: 0 success, 1 the chain walk failed, 2 bad usage, 3 a
+`--strict` check failed (after the time limit, with `--wait`).
+
 `--json` prints one JSON document to stdout instead of the text report.
 `chain` holds the phase 1 queries without the referral and glue records,
 `delegation` the parent and apex `NS` sets, `parent_check` the `-n`
-results (`null` without `-n`), and `servers` the phase 2 responses. If
-the chain walk fails, the document has an `error` field instead and the
-exit code is 1.
+results (`null` without `-n`), `servers` the phase 2 responses, and
+`problems` the failed `--strict` checks (empty when all pass; listed
+with or without `--strict`). If
+the chain walk fails, the document has an `error` field in place of the
+results, `problems` holds the failure, and the exit code is 1. So
+`.problems == []` means a clean result in every case.
 
 Examples:
 
@@ -73,6 +100,7 @@ Examples:
     dnschk example.com NS
     dnschk example.com TXT
     dnschk --json example.com | jq '.servers[].answers[].data'
+    dnschk --json example.com | jq -e '.problems == []'
 
 ## How it works
 
