@@ -1,0 +1,56 @@
+# dnschk-core
+
+The library behind [`dnschk`](https://github.com/cienvita/dnschk): check a
+DNS record on every authoritative server.
+
+`check` walks the delegation chain from a root server to the
+authoritative servers of a name, then asks each of them for the record.
+Every query goes straight to a root, TLD or authoritative server, so no
+resolver cache is read or filled. Use it to verify a record right after
+changing it, for example before continuing a deployment.
+
+    cargo add dnschk-core
+
+[Documentation on docs.rs](https://docs.rs/dnschk-core).
+
+```rust
+use dnschk_core::{Options, check};
+
+let report = check("example.com", "A", &Options::default()).await?;
+for server in &report.servers {
+    println!("{}: {:?}", server.server, server.data());
+}
+// empty when every authoritative server answered with the same records,
+// 192.0.2.7 among them
+let problems = report.problems(Some("192.0.2.7"));
+```
+
+`check` needs a Tokio runtime. A runnable version is in
+[`examples/check.rs`](https://github.com/cienvita/dnschk/blob/main/dnschk-core/examples/check.rs);
+from a clone of the repository:
+
+    cargo run -p dnschk-core --example check -- example.com A
+
+## What the report holds
+
+- `hops`: the walk from a root server, one entry per query.
+- `delegation`: the NS set the parent zone delegates to and the NS set
+  the zone publishes, with `matches()`.
+- `parent_check`: with `Options::parent_ns`, what every parent-zone
+  server said about the delegation.
+- `servers`: each authoritative server and the records it returned.
+- `problems(expect)`: the reasons the result is not consistent; empty
+  if it is.
+
+All names, record types and record data are plain strings.
+
+## Limits
+
+- Not a resolver. Every call starts again at a root server; do not use
+  it for regular lookups.
+- UDP and IPv4 only. A truncated answer is not retried over TCP.
+- The API is at 0.1 and will change.
+
+## License
+
+Dual-licensed under either of MIT or Apache-2.0, at your option.

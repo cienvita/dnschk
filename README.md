@@ -156,6 +156,26 @@ Phase 2 queries each authoritative server (from the apex `NS` set)
 for the requested type, sequentially. If the parent's delegation `NS`
 set differs from the apex `NS` set, the difference is printed.
 
+## Library
+
+The checks are also available to Rust programs as the
+[`dnschk-core`](https://crates.io/crates/dnschk-core) crate
+([documentation](https://docs.rs/dnschk-core)):
+
+    cargo add dnschk-core
+
+    let report = dnschk_core::check("example.com", "A", &Default::default()).await?;
+    let problems = report.problems(Some("192.0.2.7"));
+
+`problems` is empty when every authoritative server answered with the
+same records, the expected value among them. The report also holds the
+walk, the delegation and each server's records as plain strings.
+
+The crate lives in [`dnschk-core/`](dnschk-core) in this repository and
+the `dnschk` command is built on it. It has its own version and its own
+release tags (`core-v0.1.1`), separate from the command's (`v0.6.0`).
+The API is at 0.1 and will change.
+
 ## Compared to dig
 
 `dnschk` does one job: checking that a DNS change has reached every

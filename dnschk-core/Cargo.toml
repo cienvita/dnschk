@@ -1,0 +1,24 @@
+[package]
+name = "dnschk-core"
+version = "0.1.1"
+edition = "2024"
+description = "Check a DNS record on every authoritative server, walking the delegation chain from a root server and bypassing resolver caches."
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/cienvita/dnschk"
+readme = "README.md"
+keywords = ["dns", "authoritative", "propagation"]
+categories = ["network-programming"]
+documentation = "https://docs.rs/dnschk-core"
+
+[dependencies]
+hickory-client = "0.25.2"
+# Not used directly. hickory 0.25 turns on once_cell's critical-section
+# feature without supplying an implementation, and relied on tracing-core to
+# turn on once_cell's std feature, which tracing-core 0.1.37 stopped doing.
+# Without std a program that uses this crate fails to link
+# (undefined reference to _critical_section_1_0_acquire).
+once_cell = { version = "1.20", features = ["std"] }
+tokio = { version = "1.52.1", features = ["net", "rt", "time"] }
+
+[dev-dependencies]
+tokio = { version = "1.52.1", features = ["macros", "rt"] }
