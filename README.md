@@ -89,3 +89,8 @@ set differs from the apex `NS` set, the difference is printed.
 ## License
 
 Dual-licensed under either of MIT or Apache-2.0, at your option.
+
+## Built with Claude
+
+Written with [Claude Code](https://claude.com/claude-code), using the
+Claude Opus and Claude Fable models.
