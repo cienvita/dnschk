@@ -106,17 +106,76 @@ fn parse_name(s: &str) -> Result<Name, String> {
     Name::from_str(s).map_err(|e| e.to_string())
 }
 
+const AFTER_HELP: &str = "Exit codes: 0 success, 1 the chain walk failed, 2 bad usage, \
+                          3 a --strict check failed.";
+
+const AFTER_LONG_HELP: &str = "\
+Examples:
+  dnschk example.com
+      A records from every authoritative server
+  dnschk example.com MX
+      another record type
+  dnschk -n example.com NS
+      after changing nameservers at the registrar
+  dnschk -v example.com
+      every response in full
+  dnschk --strict example.com
+      exit 3 unless all servers answer and agree
+  dnschk --expect 192.0.2.7 example.com
+      exit 3 unless every server returns 192.0.2.7
+  dnschk --wait=600 --expect 192.0.2.7 example.com && ./deploy.sh
+      block until the new record is served everywhere
+  dnschk --json example.com | jq -e '.problems == []'
+      machine-readable verdict
+
+Output:
+  The report goes to stdout: the servers the walk went through, then each
+  authoritative server with the record data it returned, then one line
+  saying how many answered and whether they agree. Progress (-v), --wait
+  retries and failed --strict checks go to stderr.
+
+  Servers that all still serve an old value agree with each other. To check
+  that a change has arrived, name the new value with --expect.
+
+JSON (--json): one document on stdout.
+  name, type      what was asked
+  chain[]         the walk from a root server: server, address, rcode,
+                  authoritative, answers[], referral (zone referred to),
+                  skipped[] (servers that failed before this one answered)
+  delegation      parent {server, ns[]}, apex {server, ns[]}, match;
+                  apex and match are null if the name is not a zone apex
+  parent_check    null without -n, else agree and servers[] {server,
+                  address, ns[] or error}
+  servers[]       each authoritative server: server, address, rcode,
+                  authoritative, answers[] {name, ttl, type, data}, soa
+                  (set for an empty answer), errors[]; address, rcode and
+                  answers are null if the server did not answer
+  problems[]      failed --strict checks as text, listed with or without
+                  --strict; empty means a clean result
+  error           present instead of chain, delegation, parent_check and
+                  servers when the chain walk failed
+
+Exit codes:
+  0  success (with --strict, --expect or --wait: every check passed)
+  1  the chain walk failed, e.g. the domain does not exist
+  2  bad usage
+  3  a --strict check failed (with --wait: still failing at the time limit)";
+
 /// Walk DNS delegation from a root server to the authoritative servers and
 /// query each authoritative server directly, bypassing resolver caches.
 /// Useful for verifying a record right after changing it.
+///
+/// Every query goes straight to a root, TLD or authoritative server picked
+/// from the previous referral, so no resolver cache sits between you and the
+/// authoritative answer. Nothing is cached between runs either.
 #[derive(Parser, Debug)]
 #[command(
     name = "dnschk",
     version,
     arg_required_else_help = true,
     max_term_width = 80,
-    after_help = "Exit codes: 0 success, 1 the chain walk failed, 2 bad usage, \
-                  3 a --strict check failed."
+    after_help = AFTER_HELP,
+    after_long_help = AFTER_LONG_HELP
 )]
 struct Cli {
     /// Domain name to check
@@ -124,37 +183,56 @@ struct Cli {
     domain: Option<Name>,
 
     /// Record type: A, AAAA, NS, MX, TXT, CNAME, SOA, PTR, SRV, CAA, ...
-    /// (ANY is accepted, but most servers refuse it, RFC 8482)
+    ///
+    /// Case does not matter. ANY is accepted, but most servers refuse it
+    /// (RFC 8482).
     #[arg(value_name = "TYPE", default_value = "A", value_parser = parse_record_type)]
     qtype: RecordType,
 
-    /// Print every response in full (referrals, glue, TTLs, addresses) and
-    /// log each server attempt to stderr
+    /// Print every response in full and log each server attempt to stderr
+    ///
+    /// Replaces the short report with the referral lists, glue records,
+    /// TTLs, server addresses and response codes of every query.
     #[arg(short, long)]
     verbose: bool,
 
-    /// Also query every parent-zone server (e.g. all .com servers) for the
-    /// NS delegation and check that they agree; useful right after changing
-    /// nameservers at the registrar
+    /// Also check that every parent-zone server gives the same NS delegation
+    ///
+    /// Queries each server of the parent zone (e.g. all 13 .com servers) for
+    /// the NS records of the domain. Useful right after changing nameservers
+    /// at the registrar. Parent servers that do not respond are reported but
+    /// do not fail --strict; servers that disagree do.
     #[arg(short = 'n', long)]
     parent_ns: bool,
 
     /// Print the result as one JSON document on stdout
+    ///
+    /// The fields are described at the end of this help.
     #[arg(long)]
     json: bool,
 
-    /// Exit 3 unless every authoritative server answers and all return the
-    /// same records (and the NS sets agree)
+    /// Exit 3 unless every authoritative server answers and all agree
+    ///
+    /// The checks: every authoritative server answered; all returned the
+    /// same records; the parent's NS set equals the apex NS set; with -n,
+    /// the parent-zone servers agree. Each failed check is named on stderr.
     #[arg(long)]
     strict: bool,
 
-    /// Also require every server to return VALUE, e.g. --expect 192.0.2.7;
-    /// implies --strict
+    /// Also require every server to return VALUE; implies --strict
+    ///
+    /// VALUE is the record data as the report prints it, e.g. 192.0.2.7 or
+    /// '10 mail.example.com'. Host names match without case and without the
+    /// trailing dot; TXT data must match exactly.
     #[arg(long, value_name = "VALUE", allow_hyphen_values = true)]
     expect: Option<String>,
 
-    /// Retry every 5 s until the --strict checks pass, for up to SECS
-    /// seconds (300 if no value is given); implies --strict
+    /// Retry until the --strict checks pass; implies --strict
+    ///
+    /// Repeats the whole check every 5 s for up to SECS seconds (300 if no
+    /// value is given; the = is required). A failed chain walk is retried
+    /// too. The reason for each retry goes to stderr, the report of the last
+    /// attempt to stdout.
     #[arg(
         long,
         value_name = "SECS",
