@@ -23,6 +23,10 @@ user `PATH`:
 Set `DNSCHK_INSTALL_DIR` to install somewhere else. Binaries are also on
 the [releases page](https://github.com/cienvita/dnschk/releases).
 
+With a Rust toolchain, from [crates.io](https://crates.io/crates/dnschk):
+
+    cargo install dnschk
+
 To replace the binary with the latest release:
 
     dnschk --update
@@ -173,7 +177,7 @@ walk, the delegation and each server's records as plain strings.
 
 The crate lives in [`dnschk-core/`](dnschk-core) in this repository and
 the `dnschk` command is built on it. It has its own version and its own
-release tags (`core-v0.1.1`), separate from the command's (`v0.6.0`).
+release tags (`core-v0.1.1`), separate from the command's (`v0.7.0`).
 The API is at 0.1 and will change.
 
 ## Compared to dig

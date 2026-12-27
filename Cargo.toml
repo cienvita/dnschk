@@ -1,12 +1,14 @@
 [package]
 name = "dnschk"
-version = "0.6.0"
+version = "0.7.0"
 edition = "2024"
 description = "Walks the DNS delegation chain to the authoritative servers and queries each, bypassing resolver caches."
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/cienvita/dnschk"
 readme = "README.md"
-publish = false
+keywords = ["dns", "cli", "authoritative", "propagation"]
+categories = ["command-line-utilities", "network-programming"]
+exclude = [".github/", "install.sh", "install.ps1"]
 
 [dependencies]
 clap = { version = "4.6.10", features = ["derive", "wrap_help"] }
