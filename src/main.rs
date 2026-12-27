@@ -1,3 +1,4 @@
+mod brief;
 mod json;
 mod update;
 
@@ -48,9 +49,10 @@ static JSON: AtomicBool = AtomicBool::new(false);
 fn json_mode() -> bool {
     JSON.load(Ordering::Relaxed)
 }
-// text report output; silent in JSON mode, where stdout is one document.
+// the detailed text report, printed with -v; silent in JSON mode, where
+// stdout is one document. Without -v the report comes from brief.rs.
 macro_rules! out {
-    ($($arg:tt)*) => { if !json_mode() { println!($($arg)*); } };
+    ($($arg:tt)*) => { if verbose() && !json_mode() { println!($($arg)*); } };
 }
 
 struct Rng(u64);
@@ -131,7 +133,8 @@ async fn main() {
         eprintln!("       dnschk --update | --version");
         eprintln!("  type defaults to A. examples: A, AAAA, NS, MX, TXT, SOA, CAA");
         eprintln!("  ANY is accepted but most servers refuse it (RFC 8482)");
-        eprintln!("  -v / --verbose: log each server attempt to stderr");
+        eprintln!("  -v / --verbose: print every response in full (referrals, glue,");
+        eprintln!("    TTLs, addresses) and log each server attempt to stderr");
         eprintln!("  -n / --parent-ns: query every parent-zone server (e.g. all");
         eprintln!("    .com gtld servers) for the NS delegation and check they agree;");
         eprintln!("    useful right after changing nameservers at the registrar");
@@ -235,6 +238,11 @@ async fn main() {
     if json_mode() {
         let report = json::report(&name, qtype, &chain, parent_polls.as_deref(), &auth_polls);
         println!("{report}");
+    } else if !verbose() {
+        print!(
+            "{}",
+            brief::report(&name, qtype, &chain, parent_polls.as_deref(), &auth_polls)
+        );
     }
 }
 

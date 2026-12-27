@@ -37,8 +37,28 @@ servers refuse it (RFC 8482).
 
 `-n` also queries every parent-zone server (e.g. all `.com` servers)
 for the `NS` delegation and checks that they agree. Useful right after
-changing nameservers at the registrar. `-v` logs each server attempt to
-stderr.
+changing nameservers at the registrar.
+
+The default report is short: the servers the walk went through, then
+each authoritative server with the records it returned, and whether
+they agree.
+
+    $ dnschk example.com
+    example.com A
+    via g.root-servers.net -> g.gtld-servers.net -> hera.ns.cloudflare.com
+
+    elliott.ns.cloudflare.com
+      104.20.23.154
+      172.66.147.243
+    hera.ns.cloudflare.com
+      104.20.23.154
+      172.66.147.243
+
+    2 of 2 servers answered, all agree
+
+`-v` prints every response in full instead (referral lists, glue
+records, TTLs, server addresses, response codes) and logs each server
+attempt to stderr.
 
 `--json` prints one JSON document to stdout instead of the text report.
 `chain` holds the phase 1 queries without the referral and glue records,
