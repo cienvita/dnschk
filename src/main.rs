@@ -1,5 +1,6 @@
 mod brief;
 mod json;
+mod net;
 mod update;
 
 use std::collections::{HashMap, HashSet};
@@ -13,7 +14,6 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use hickory_client::client::{Client, ClientHandle};
 use hickory_client::proto::op::ResponseCode;
 use hickory_client::proto::rr::{DNSClass, Name, RData, Record, RecordType};
-use hickory_client::proto::runtime::TokioRuntimeProvider;
 use hickory_client::proto::udp::UdpClientStream;
 use tokio::time::timeout;
 
@@ -307,7 +307,11 @@ async fn query(
     name: Name,
     qtype: RecordType,
 ) -> Result<DnsResp, Box<dyn std::error::Error + Send + Sync>> {
-    let connect = UdpClientStream::builder(addr, TokioRuntimeProvider::new()).build();
+    // see net.rs: an OS-chosen port and a connected socket, so that Windows
+    // Firewall does not take the query for an app listening on the network.
+    let connect = UdpClientStream::builder(addr, net::Provider::default())
+        .with_os_port_selection(true)
+        .build();
     let (mut client, bg) = Client::connect(connect).await?;
     let bg_handle = tokio::spawn(bg);
     let resp = client.query(name, DNSClass::IN, qtype).await?;
