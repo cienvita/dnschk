@@ -21,10 +21,7 @@ user `PATH`:
     irm https://raw.githubusercontent.com/cienvita/dnschk/main/install.ps1 | iex
 
 Set `DNSCHK_INSTALL_DIR` to install somewhere else. Binaries are also on
-the [releases page](https://github.com/cienvita/dnschk/releases). To
-build from source:
-
-    cargo install --git https://github.com/cienvita/dnschk
+the [releases page](https://github.com/cienvita/dnschk/releases).
 
 To replace the binary with the latest release:
 
@@ -32,11 +29,16 @@ To replace the binary with the latest release:
 
 ## Usage
 
-    dnschk <domain> [type]
+    dnschk [-v] [-n] <domain> [type]
 
 `type` defaults to `A`. Other types: `AAAA`, `NS`, `MX`, `TXT`,
 `CNAME`, `SOA`, `PTR`, `SRV`, `CAA`. `ANY` is accepted but most
 servers refuse it (RFC 8482).
+
+`-n` also queries every parent-zone server (e.g. all `.com` servers)
+for the `NS` delegation and checks that they agree. Useful right after
+changing nameservers at the registrar. `-v` logs each server attempt to
+stderr.
 
 Examples:
 
