@@ -220,6 +220,34 @@ What `dig` does that `dnschk` does not:
   is cached, EDNS options, reverse lookups with `-x`. `dnschk` only
   talks to root, TLD and authoritative servers.
 
+## Why this is open source
+
+An AI agent can do this check without `dnschk`: it can query each
+server in turn with `dig`, or write a script for it. A shared tool is
+still worth having:
+
+- **It saves the work.** One command and a short report cost an agent
+  far fewer tokens, and a person far less time, than working out the
+  delegation chain again for every check.
+- **It is tested.** A script written on the spot has no tests. This
+  has a test suite that runs on Linux, macOS and Windows, is compared
+  with real servers every week, and a bug found by one user is fixed
+  for all of them.
+- **It grows by contribution.** Most changes here are written by AI
+  agents directed by people. Someone who contributes gives their
+  experience and judgement, and also the cost of the AI work that went
+  into the change. A project built that way is still a community
+  effort.
+- **It stays free.** The licence (MIT or Apache-2.0) lets anyone use,
+  change and redistribute every released version, for any purpose, for
+  good: those versions can always be forked. Beyond what the licence
+  guarantees, we promise to keep `dnschk` free and open source under
+  the same licence in every future version.
+
+[Cienvita](https://github.com/cienvita) supports the project, for two
+reasons we would rather state plainly: to give something back to the
+open source software we build on, and to make the company known.
+
 ## Contributing
 
 Issues and pull requests are welcome, and so is code written with an
@@ -291,10 +319,19 @@ makes the design decisions.
 What backs it:
 
 - Unit tests for the verdict logic, the reports, the argument parsing
-  and the sockets. None of them use the network.
-- Every release is built and tested by the release workflow on Linux
-  (x86_64 and ARM64), macOS (x86_64 and ARM64) and Windows (x86_64).
-- Changes are run against real domains before a release.
+  and the sockets.
+- Tests of the whole check against mock root, TLD and authoritative
+  servers on loopback: referrals with and without addresses, aliases,
+  missing names, servers that do not reply, refuse or disagree. None
+  of these use the network.
+- CI builds, tests and lints every push and pull request on Linux,
+  macOS and Windows.
+- A few tests against the real servers, and a comparison of what the
+  mock servers send with what real servers send, run weekly, on every
+  push to `main` and before a release, so the mocks cannot drift from
+  reality.
+- Every release is built and tested on Linux (x86_64 and ARM64), macOS
+  (x86_64 and ARM64) and Windows (x86_64).
 
 What it has not had: an independent code review or a security audit.
 It is a young project. For a result that matters, confirm it with a
