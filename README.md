@@ -1,5 +1,11 @@
 # dnschk
 
+[![crates.io](https://img.shields.io/crates/v/dnschk.svg)](https://crates.io/crates/dnschk)
+[![release](https://img.shields.io/github/v/release/cienvita/dnschk)](https://github.com/cienvita/dnschk/releases/latest)
+[![release build](https://github.com/cienvita/dnschk/actions/workflows/release.yml/badge.svg)](https://github.com/cienvita/dnschk/actions/workflows/release.yml)
+[![dnschk-core docs](https://img.shields.io/docsrs/dnschk-core?label=dnschk-core%20docs)](https://docs.rs/dnschk-core)
+[![license](https://img.shields.io/crates/l/dnschk.svg)](#license)
+
 Resolves a domain by walking the DNS delegation chain from a root
 server to the authoritative servers, then queries each authoritative
 server for the requested record type.

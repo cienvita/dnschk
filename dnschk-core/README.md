@@ -1,5 +1,9 @@
 # dnschk-core
 
+[![crates.io](https://img.shields.io/crates/v/dnschk-core.svg)](https://crates.io/crates/dnschk-core)
+[![docs.rs](https://img.shields.io/docsrs/dnschk-core)](https://docs.rs/dnschk-core)
+[![license](https://img.shields.io/crates/l/dnschk-core.svg)](#license)
+
 The library behind [`dnschk`](https://github.com/cienvita/dnschk): check a
 DNS record on every authoritative server.
 
