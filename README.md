@@ -11,7 +11,11 @@ changing it.
 
 ## Install
 
-Linux and macOS, to `~/.local/bin`:
+With a Rust toolchain, from [crates.io](https://crates.io/crates/dnschk):
+
+    cargo install dnschk
+
+Without Rust, a prebuilt binary for Linux and macOS, to `~/.local/bin`:
 
     curl -fsSL https://raw.githubusercontent.com/cienvita/dnschk/main/install.sh | sh
 
@@ -22,10 +26,6 @@ user `PATH`:
 
 Set `DNSCHK_INSTALL_DIR` to install somewhere else. Binaries are also on
 the [releases page](https://github.com/cienvita/dnschk/releases).
-
-With a Rust toolchain, from [crates.io](https://crates.io/crates/dnschk):
-
-    cargo install dnschk
 
 To replace the binary with the latest release:
 
