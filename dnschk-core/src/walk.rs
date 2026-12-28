@@ -30,6 +30,7 @@ const ROOT_SERVERS: &[(&str, [u8; 4])] = &[
 ];
 
 const QUERY_TIMEOUT: Duration = Duration::from_secs(3);
+const DNS_PORT: u16 = 53;
 const MAX_HOPS: usize = 16;
 const MAX_DEPTH: u32 = 8;
 
@@ -42,6 +43,53 @@ macro_rules! trace {
     };
 }
 
+/// What the walk runs against: the internet, or in the tests a set of
+/// servers on loopback (see mock.rs).
+pub(crate) struct Network {
+    /// Where every walk starts: name and address of each root server.
+    pub(crate) roots: Vec<(String, SocketAddr)>,
+    /// `None` sends each query to the address it is for. With a table, a
+    /// query goes to the entry for its server's address, and a server with
+    /// no entry is not queried at all, so that a test cannot reach the
+    /// internet by mistake.
+    pub(crate) routes: Option<HashMap<IpAddr, SocketAddr>>,
+    pub(crate) timeout: Duration,
+    /// Try the servers of each hop in random order.
+    pub(crate) shuffle: bool,
+}
+
+impl Network {
+    pub(crate) fn internet() -> Self {
+        let roots = ROOT_SERVERS
+            .iter()
+            .map(|(label, octets)| {
+                let ip = Ipv4Addr::new(octets[0], octets[1], octets[2], octets[3]);
+                (
+                    format!("{label}.root-servers.net"),
+                    SocketAddr::new(IpAddr::V4(ip), DNS_PORT),
+                )
+            })
+            .collect();
+        Self { roots, routes: None, timeout: QUERY_TIMEOUT, shuffle: true }
+    }
+
+    pub(crate) fn rng(&self) -> Rng {
+        if self.shuffle { Rng::new() } else { Rng(0) }
+    }
+
+    async fn query(&self, addr: SocketAddr, name: Name, qtype: RecordType) -> Result<DnsResp, String> {
+        let addr = match &self.routes {
+            None => addr,
+            Some(routes) => *routes
+                .get(&addr.ip())
+                .ok_or_else(|| format!("no route to {addr}"))?,
+        };
+        query(addr, name, qtype).await
+    }
+}
+
+/// Shuffles server lists; one made by [`Network::rng`] with shuffling off
+/// leaves them as they are.
 pub(crate) struct Rng(u64);
 impl Rng {
     pub(crate) fn new() -> Self {
@@ -60,6 +108,9 @@ impl Rng {
         x
     }
     fn shuffle<T>(&mut self, slice: &mut [T]) {
+        if self.0 == 0 {
+            return;
+        }
         for i in (1..slice.len()).rev() {
             let j = (self.next() as usize) % (i + 1);
             slice.swap(i, j);
@@ -162,22 +213,14 @@ pub(crate) async fn chain_walk(
     qtype: RecordType,
     rng: &mut Rng,
     depth: u32,
+    net: &Network,
     trace: Trace<'_>,
 ) -> Result<ChainResult, String> {
     if depth > MAX_DEPTH {
         return Err(format!("max recursion depth {MAX_DEPTH} exceeded"));
     }
 
-    let mut roots: Vec<(String, SocketAddr)> = ROOT_SERVERS
-        .iter()
-        .map(|(label, octets)| {
-            let ip = Ipv4Addr::new(octets[0], octets[1], octets[2], octets[3]);
-            (
-                format!("{label}.root-servers.net"),
-                SocketAddr::new(IpAddr::V4(ip), 53),
-            )
-        })
-        .collect();
+    let mut roots = net.roots.clone();
     rng.shuffle(&mut roots);
 
     let mut current_candidates = roots;
@@ -212,7 +255,7 @@ pub(crate) async fn chain_walk(
                 skipped.push((label.clone(), *addr, "already visited".into()));
                 continue;
             }
-            match timeout(QUERY_TIMEOUT, query(*addr, name.clone(), qtype)).await {
+            match timeout(net.timeout, net.query(*addr, name.clone(), qtype)).await {
                 Ok(Ok(resp)) => {
                     trace!(
                         trace,
@@ -232,7 +275,7 @@ pub(crate) async fn chain_walk(
                     skipped.push((label.clone(), *addr, format!("error: {e}")));
                 }
                 Err(_) => {
-                    trace!(trace, "{pad}>   {label} ({addr}): timeout after {:?}", QUERY_TIMEOUT);
+                    trace!(trace, "{pad}>   {label} ({addr}): timeout after {:?}", net.timeout);
                     skipped.push((label.clone(), *addr, "timeout".into()));
                 }
             }
@@ -339,7 +382,7 @@ pub(crate) async fn chain_walk(
         for ns_name in &ns_names {
             if let Some(ips) = glue_map.get(ns_name) {
                 for ip in ips {
-                    next_candidates.push((ns_name.to_string(), SocketAddr::new(*ip, 53)));
+                    next_candidates.push((ns_name.to_string(), SocketAddr::new(*ip, DNS_PORT)));
                 }
             }
         }
@@ -350,13 +393,13 @@ pub(crate) async fn chain_walk(
             for ns_name in &ns_names {
                 trace!(trace, "{pad}>   sub-resolve {ns_name} A");
                 let result =
-                    Box::pin(chain_walk(ns_name.clone(), RecordType::A, rng, depth + 1, trace))
+                    Box::pin(chain_walk(ns_name.clone(), RecordType::A, rng, depth + 1, net, trace))
                         .await;
                 if let Ok(sub) = result {
                     let ip_opt = a_addresses(&sub.apex_answer).next();
                     sub_chains.push((ns_name.clone(), sub.steps));
                     if let Some(ip) = ip_opt {
-                        next_candidates.push((ns_name.to_string(), SocketAddr::new(ip, 53)));
+                        next_candidates.push((ns_name.to_string(), SocketAddr::new(ip, DNS_PORT)));
                         break;
                     }
                 }
@@ -401,6 +444,7 @@ pub(crate) async fn poll_auths(
     chain: &ChainResult,
     apex_ns: &[Name],
     rng: &mut Rng,
+    net: &Network,
     trace: Trace<'_>,
 ) -> Vec<ServerAnswer> {
     let mut polls: Vec<ServerAnswer> = Vec::new();
@@ -430,7 +474,7 @@ pub(crate) async fn poll_auths(
                 v
             }
             None => {
-                match Box::pin(chain_walk(ns_name.clone(), RecordType::A, rng, 1, trace)).await {
+                match Box::pin(chain_walk(ns_name.clone(), RecordType::A, rng, 1, net, trace)).await {
                     Ok(sub) => a_addresses(&sub.apex_answer).collect(),
                     Err(e) => {
                         polls.push(failed(vec![format!("could not resolve NS address: {e}")]));
@@ -451,9 +495,9 @@ pub(crate) async fn poll_auths(
         let mut response: Option<Response> = None;
         let mut errors: Vec<String> = Vec::new();
         for ip in &shuffled {
-            let addr = SocketAddr::new(*ip, 53);
+            let addr = SocketAddr::new(*ip, DNS_PORT);
             trace!(trace, "> poll {ns_name} {addr} {qtype}");
-            match timeout(QUERY_TIMEOUT, query(addr, name.clone(), qtype)).await {
+            match timeout(net.timeout, net.query(addr, name.clone(), qtype)).await {
                 Ok(Ok(resp)) => {
                     trace!(
                         trace,
@@ -476,7 +520,7 @@ pub(crate) async fn poll_auths(
                     errors.push(format!("{addr}: error: {e}"));
                 }
                 Err(_) => {
-                    trace!(trace, ">   timeout after {:?}", QUERY_TIMEOUT);
+                    trace!(trace, ">   timeout after {:?}", net.timeout);
                     errors.push(format!("{addr}: timeout"));
                 }
             }
@@ -490,6 +534,7 @@ pub(crate) async fn poll_auths(
 pub(crate) async fn poll_parents(
     name: &Name,
     parent_servers: &[(String, SocketAddr)],
+    net: &Network,
     trace: Trace<'_>,
 ) -> Vec<ParentServer> {
     // one entry per address; keep the first label seen for each.
@@ -505,7 +550,7 @@ pub(crate) async fn poll_parents(
     let mut polls: Vec<ParentServer> = Vec::new();
     for (server, address) in servers {
         trace!(trace, "> parent {server} ({address}) NS {name}");
-        let result = match timeout(QUERY_TIMEOUT, query(address, name.clone(), RecordType::NS)).await
+        let result = match timeout(net.timeout, net.query(address, name.clone(), RecordType::NS)).await
         {
             Ok(Ok(resp)) => {
                 // a parent server delegates rather than answering, so the NS

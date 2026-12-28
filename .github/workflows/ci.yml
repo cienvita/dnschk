@@ -1,0 +1,56 @@
+# Builds and tests every push to main and every pull request.
+#
+# The tests run against DNS servers on loopback (dnschk-core/src/mock.rs)
+# and need no network. The few that query the real root, TLD and
+# authoritative servers (dnschk-core/tests/live.rs, and the comparison of
+# the mock servers with real ones in mock.rs) run once, on Linux, for
+# pushes to main and weekly: not for pull requests, so that a slow public
+# server cannot fail someone's change, and to keep the load on those
+# servers negligible.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: '17 5 * * 1'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: cargo build --locked --workspace --all-targets
+      - run: cargo test --locked --workspace
+
+  clippy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+
+  live:
+    if: github.event_name != 'pull_request'
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: cargo test --locked -p dnschk-core -- --ignored

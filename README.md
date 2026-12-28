@@ -2,7 +2,7 @@
 
 [![crates.io](https://img.shields.io/crates/v/dnschk.svg)](https://crates.io/crates/dnschk)
 [![release](https://img.shields.io/github/v/release/cienvita/dnschk)](https://github.com/cienvita/dnschk/releases/latest)
-[![release build](https://github.com/cienvita/dnschk/actions/workflows/release.yml/badge.svg)](https://github.com/cienvita/dnschk/actions/workflows/release.yml)
+[![ci](https://github.com/cienvita/dnschk/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/cienvita/dnschk/actions/workflows/ci.yml)
 [![dnschk-core docs](https://img.shields.io/docsrs/dnschk-core?label=dnschk-core%20docs)](https://docs.rs/dnschk-core)
 [![license](https://img.shields.io/crates/l/dnschk.svg)](#license)
 
@@ -246,8 +246,17 @@ Choosing a model:
 
 Verifying a change, whoever wrote it:
 
-- `cargo test --workspace` must pass. Unit tests must not use the
-  network.
+- `cargo test --workspace` and `cargo clippy --workspace --all-targets`
+  must pass; CI runs both on Linux, macOS and Windows for every pull
+  request. These tests must not use the network: the walk is tested
+  against DNS servers on loopback, in `dnschk-core/src/mock.rs`. Add a
+  case there for a change to the walk or the checks.
+- A few tests query the real servers: those in
+  `dnschk-core/tests/live.rs`, and one in `mock.rs` that compares what
+  the mock servers send with what real servers send, so the mocks cannot
+  drift from reality. They are skipped by default; run them with
+  `cargo test -p dnschk-core -- --ignored`. CI runs them weekly and for
+  pushes to `main`. Keep them few.
 - Run the command against real domains: an apex (`example.com`), a
   name that is not an apex (`www.github.com`), one that does not exist,
   and `-n`. Check the exit code as well as the output.

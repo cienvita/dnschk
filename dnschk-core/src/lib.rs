@@ -29,6 +29,8 @@
 //!
 //! The API is at 0.1 and will change.
 
+#[cfg(test)]
+mod mock;
 mod net;
 mod verdict;
 mod walk;
@@ -257,6 +259,16 @@ impl Report {
 /// A server that does not answer is reported in [`Report::servers`], not as
 /// an error. Must be called from within a Tokio runtime.
 pub async fn check(name: &str, record_type: &str, options: &Options) -> Result<Report, Error> {
+    check_on(&walk::Network::internet(), name, record_type, options).await
+}
+
+/// [`check`] against the given root servers; the tests pass ones of their own.
+pub(crate) async fn check_on(
+    net: &walk::Network,
+    name: &str,
+    record_type: &str,
+    options: &Options,
+) -> Result<Report, Error> {
     let qname = Name::from_str(name).map_err(|e| Error::InvalidName {
         name: name.to_string(),
         reason: e.to_string(),
@@ -264,9 +276,9 @@ pub async fn check(name: &str, record_type: &str, options: &Options) -> Result<R
     let qtype = RecordType::from_str(&record_type.to_ascii_uppercase())
         .map_err(|_| Error::UnknownRecordType(record_type.to_string()))?;
     let trace = options.trace.as_deref();
-    let mut rng = walk::Rng::new();
+    let mut rng = net.rng();
 
-    let chain = walk::chain_walk(qname.clone(), RecordType::NS, &mut rng, 0, trace)
+    let chain = walk::chain_walk(qname.clone(), RecordType::NS, &mut rng, 0, net, trace)
         .await
         .map_err(Error::Walk)?;
 
@@ -275,11 +287,11 @@ pub async fn check(name: &str, record_type: &str, options: &Options) -> Result<R
     let auth_ns = if apex_ns.is_empty() { &chain.parent_ns } else { &apex_ns };
 
     let parent_check = if options.parent_ns {
-        Some(walk::poll_parents(&qname, &chain.parent_servers, trace).await)
+        Some(walk::poll_parents(&qname, &chain.parent_servers, net, trace).await)
     } else {
         None
     };
-    let servers = walk::poll_auths(&qname, qtype, &chain, auth_ns, &mut rng, trace).await;
+    let servers = walk::poll_auths(&qname, qtype, &chain, auth_ns, &mut rng, net, trace).await;
 
     Ok(Report {
         name: qname.to_string(),

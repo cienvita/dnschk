@@ -30,10 +30,10 @@ pub(crate) fn problems(report: &Report, expect: Option<&str>) -> Vec<String> {
             out.push(format!("{name} did not answer"));
             continue;
         };
-        if let Some(want) = expect {
-            if !data.iter().any(|d| matches(exact, d, want)) {
-                out.push(format!("{name} does not return {want}"));
-            }
+        if let Some(want) = expect
+            && !data.iter().any(|d| matches(exact, d, want))
+        {
+            out.push(format!("{name} does not return {want}"));
         }
         data.sort();
         sets.insert(data);
