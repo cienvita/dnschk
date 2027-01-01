@@ -1,5 +1,6 @@
 # dnschk
 
+[![stability: alpha](https://img.shields.io/badge/stability-alpha-yellow)](https://github.com/cienvita/.github/blob/main/STABILITY.md)
 [![crates.io](https://img.shields.io/crates/v/dnschk.svg)](https://crates.io/crates/dnschk)
 [![release](https://img.shields.io/github/v/release/cienvita/dnschk)](https://github.com/cienvita/dnschk/releases/latest)
 [![ci](https://github.com/cienvita/dnschk/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/cienvita/dnschk/actions/workflows/ci.yml)
