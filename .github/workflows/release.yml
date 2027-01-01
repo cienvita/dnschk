@@ -114,11 +114,13 @@ jobs:
           # In this order: dnschk depends on dnschk-core.
           for crate in dnschk-core dnschk; do
             version=$(cargo metadata --no-deps --format-version 1 | jq -r --arg crate "$crate" '.packages[] | select(.name == $crate) | .version')
-            curl -fsS "https://index.crates.io/dn/sc/$crate" -o published.json
-            if jq -e --arg version "$version" 'select(.vers == $version)' published.json > /dev/null; then
+            # Not in the checkout: cargo will not publish from a working
+            # directory that has uncommitted files.
+            published="$RUNNER_TEMP/published.json"
+            curl -fsS "https://index.crates.io/dn/sc/$crate" -o "$published"
+            if jq -e --arg version "$version" 'select(.vers == $version)' "$published" > /dev/null; then
               echo "$crate $version is already on crates.io"
             else
               cargo publish --locked -p "$crate"
             fi
-            rm published.json
           done
