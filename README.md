@@ -6,9 +6,9 @@
 [![dnschk-core docs](https://img.shields.io/docsrs/dnschk-core?label=dnschk-core%20docs)](https://docs.rs/dnschk-core)
 [![license](https://img.shields.io/crates/l/dnschk.svg)](#license)
 
-> **Experimental.** This project is an experiment. Do not rely on it in
-> production or for any other work that matters: it may have serious bugs
-> and can change in incompatible ways at any time.
+> **Alpha.** We use `dnschk` regularly and it is tested, but its options
+> and output can still change between releases. Pin a version if you
+> depend on it. See the [stability stages](https://github.com/cienvita/.github/blob/main/STABILITY.md).
 
 Resolves a domain by walking the DNS delegation chain from a root
 server to the authoritative servers, then queries each authoritative

@@ -4,9 +4,10 @@
 [![docs.rs](https://img.shields.io/docsrs/dnschk-core)](https://docs.rs/dnschk-core)
 [![license](https://img.shields.io/crates/l/dnschk-core.svg)](#license)
 
-> **Experimental.** This project is an experiment. Do not rely on it in
-> production or for any other work that matters: it may have serious bugs
-> and can change in incompatible ways at any time.
+> **Experimental.** This library is an experiment, although the `dnschk`
+> command built on it is alpha. Do not rely on it in production or for any
+> other work that matters: its API can change in incompatible ways at any
+> time. See the [stability stages](https://github.com/cienvita/.github/blob/main/STABILITY.md).
 
 The library behind [`dnschk`](https://github.com/cienvita/dnschk): check a
 DNS record on every authoritative server.
