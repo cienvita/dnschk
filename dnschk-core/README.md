@@ -1,5 +1,6 @@
 # dnschk-core
 
+[![stability: experimental](https://img.shields.io/badge/stability-experimental-orange)](https://github.com/cienvita/.github/blob/main/STABILITY.md)
 [![crates.io](https://img.shields.io/crates/v/dnschk-core.svg)](https://crates.io/crates/dnschk-core)
 [![docs.rs](https://img.shields.io/docsrs/dnschk-core)](https://docs.rs/dnschk-core)
 [![license](https://img.shields.io/crates/l/dnschk-core.svg)](#license)
