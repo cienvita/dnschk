@@ -6,6 +6,10 @@
 [![dnschk-core docs](https://img.shields.io/docsrs/dnschk-core?label=dnschk-core%20docs)](https://docs.rs/dnschk-core)
 [![license](https://img.shields.io/crates/l/dnschk.svg)](#license)
 
+> **Experimental.** This project is an experiment. Do not rely on it in
+> production or for any other work that matters: it may have serious bugs
+> and can change in incompatible ways at any time.
+
 Resolves a domain by walking the DNS delegation chain from a root
 server to the authoritative servers, then queries each authoritative
 server for the requested record type.
